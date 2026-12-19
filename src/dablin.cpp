@@ -44,6 +44,7 @@ static void usage(const char* exe) {
 					"  -g <gain>     USB stick gain to pass to DAB live source (auto gain is default)\n"
 					"  -G            Use default gain for DAB live source (instead of auto gain)\n"
 					"  -p            Output raw PCM to stdout instead of using SDL\n"
+					"  -T            Print Dynamic Label (DLS) updates to stderr\n"
 					"  -w            Output RIFF WAVE with PCM to stdout instead of using SDL (useful only on Little Endian)\n"
 					"  -u            Output untouched audio stream to stdout instead of using SDL\n"
 					"  -I            Don't catch up on stream after interruption\n"
@@ -75,7 +76,7 @@ int main(int argc, char **argv) {
 
 	// option args
 	int c;
-	while((c = getopt(argc, argv, "hf:c:l:d:D:g:Gs:x:1pwuIFr:R:")) != -1) {
+	while((c = getopt(argc, argv, "hf:c:l:d:D:g:Gs:x:1pwuIFr:R:T")) != -1) {
 		switch(c) {
 		case 'h':
 			usage(argv[0]);
@@ -125,6 +126,9 @@ int main(int argc, char **argv) {
 			break;
 		case 'p':
 			options.pcm_output = true;
+			break;
+		case 'T':
+			options.print_dynamic_label = true;
 			break;
 		case 'w':
 			options.wav_output = true;
@@ -274,6 +278,7 @@ DABlinText::DABlinText(DABlinTextOptions options) {
 	}
 
 	fic_decoder = new FICDecoder(this, options.disable_dyn_fic_msgs);
+	pad_decoder = options.print_dynamic_label ? new PADDecoder(this, false) : nullptr;
 }
 
 DABlinText::~DABlinText() {
@@ -281,6 +286,7 @@ DABlinText::~DABlinText() {
 	delete ensemble_source;
 	delete ensemble_player;
 	delete fic_decoder;
+	delete pad_decoder;
 }
 
 void DABlinText::EnsembleUpdateProgress(const ENSEMBLE_PROGRESS& progress) {
@@ -308,8 +314,13 @@ void DABlinText::FICChangeService(const LISTED_SERVICE& service) {
 		return;
 
 	// if the audio service changed, switch
-	if(!ensemble_player->IsSameAudioService(service.audio_service))
+	if(!ensemble_player->IsSameAudioService(service.audio_service)) {
 		ensemble_player->SetAudioService(service.audio_service);
+		if(pad_decoder) {
+			pad_decoder->Reset();
+			fprintf(stderr, "\nDLS: \n");
+		}
+	}
 
 	// set XTerm window title to service name
 	fprintf(stderr, "\x1B]0;" "%s - DABlin" "\a", label.c_str());
@@ -317,4 +328,16 @@ void DABlinText::FICChangeService(const LISTED_SERVICE& service) {
 
 void DABlinText::FICDiscardedFIB() {
 	fprintf(stderr, "\x1B[33m" "(FIB)" "\x1B[0m" " ");
+}
+
+void DABlinText::PADChangeDynamicLabel(const DL_STATE& dl) {
+	std::string label;
+	if(dl.charset != -1 && !dl.raw.empty()) {
+		std::string charset_name;
+		label = CharsetTools::ConvertTextToUTF8(&dl.raw[0], dl.raw.size(), dl.charset, false, &charset_name);
+		if(charset_name.empty())
+			return;
+	}
+
+	fprintf(stderr, "\nDLS: %s\n", label.c_str());
 }
